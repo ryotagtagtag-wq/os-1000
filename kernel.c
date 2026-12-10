@@ -4,9 +4,6 @@
 extern char __bss[], __bss_end[], __stack_top[];
 extern char _binary_user_bin_start[], _binary_user_bin_size[];
 
-static void proc_a_entry(void);
-static void proc_b_entry(void);
-
 struct sbiret sbi_call(long arg0, long arg1, long arg2, long arg3, long arg4,
                        long arg5, long fid, long eid) {
     register long a0 __asm__("a0") = arg0;

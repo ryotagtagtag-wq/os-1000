@@ -1,4 +1,4 @@
-ENTRY(start)
+ENTRY(main)
 
 SECTIONS {
     . = 0x1000000;
