@@ -58,7 +58,7 @@ typedef uint32_t vaddr_t;
 #define VIRTIO_DEVICE_BLK 2
 
 #define FILES_MAX      2
-#define DISK_MAX_SIZE  4096
+#define DISK_MAX_SIZE  2048
 
 struct sbiret {
     long error;
@@ -220,3 +220,7 @@ void yield(void);
 
 void virtio_blk_init(void);
 void read_write_disk(void *buf, unsigned sector, int is_write);
+
+void fs_init(void);
+struct file *fs_lookup(const char *filename);
+void fs_flush(void);

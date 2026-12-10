@@ -9,10 +9,10 @@ CFLAGS="-std=c11 -O2 -g3 -Wall -Wextra --target=riscv32-unknown-elf -fuse-ld=lld
 
 mkdir -p build
 
-# ディスクイメージを作成（セクタ0にテストデータ）
-dd if=/dev/zero of=build/disk.img bs=512 count=64 2>/dev/null
-printf 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.' > build/sector0.bin
-dd if=build/sector0.bin of=build/disk.img bs=512 conv=notrunc 2>/dev/null
+# ディスクイメージ（tar形式ファイルシステム）を作成
+mkdir -p disk
+echo "Hello from tar fs!" > disk/hello.txt
+(cd disk && tar cf ../build/disk.tar --format=ustar *.txt)
 
 # ユーザーアプリケーションをビルド
 $CC $CFLAGS -Wl,-Tuser.ld -o build/user.elf shell.c user.c common.c
@@ -27,6 +27,6 @@ $CC $CFLAGS -Wl,-Tkernel.ld -Wl,-Map=build/kernel.map -o build/kernel.elf \
 
 # QEMUを起動
 $QEMU -machine virt -bios default -nographic -serial mon:stdio --no-reboot \
-    -drive id=drive0,file=build/disk.img,format=raw,if=none \
+    -drive id=drive0,file=build/disk.tar,format=raw,if=none \
     -device virtio-blk-device,drive=drive0,bus=virtio-mmio-bus.0 \
     -kernel build/kernel.elf
