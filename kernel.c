@@ -389,9 +389,15 @@ struct virtio_virtq *virtq_init(unsigned index) {
     struct virtio_virtq *vq = (struct virtio_virtq *) virtq_paddr;
     vq->queue_index = index;
     vq->used_index = (volatile uint16_t *) &vq->used.index;
+    vq->avail.flags = VIRTQ_AVAIL_F_NO_INTERRUPT;
+    vq->avail.index = 0;
+    vq->used.flags = 0;
+    vq->used.index = 0;
+    vq->last_used_index = 0;
     virtio_reg_write32(VIRTIO_REG_QUEUE_SEL, index);
     virtio_reg_write32(VIRTIO_REG_QUEUE_NUM, VIRTQ_ENTRY_NUM);
     virtio_reg_write32(VIRTIO_REG_QUEUE_PFN, virtq_paddr / PAGE_SIZE);
+    virtio_reg_write32(VIRTIO_REG_QUEUE_READY, 1);
     return vq;
 }
 
@@ -424,6 +430,7 @@ void virtq_kick(struct virtio_virtq *vq, int desc_index) {
     vq->avail.index++;
     __sync_synchronize();
     virtio_reg_write32(VIRTIO_REG_QUEUE_NOTIFY, vq->queue_index);
+    vq->last_used_index++;
 }
 
 bool virtq_is_busy(struct virtio_virtq *vq) {
@@ -438,6 +445,7 @@ void read_write_disk(void *buf, unsigned sector, int is_write) {
     }
 
     blk_req->sector = sector;
+    blk_req->reserved = 0;
     blk_req->type = is_write ? VIRTIO_BLK_T_OUT : VIRTIO_BLK_T_IN;
     if (is_write)
         memcpy(blk_req->data, buf, SECTOR_SIZE);
@@ -459,7 +467,8 @@ void read_write_disk(void *buf, unsigned sector, int is_write) {
 
     virtq_kick(vq, 0);
 
-    while (virtq_is_busy(vq))
+    volatile int timeout = 1000000;
+    while (virtq_is_busy(vq) && timeout-- > 0)
         ;
 
     vq->last_used_index = *vq->used_index;
