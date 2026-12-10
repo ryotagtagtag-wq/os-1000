@@ -1,0 +1,18 @@
+# ビルド生成物
+/disk/*
+!/disk/.gitkeep
+/gui/.gitkeep
+build/
+*.map
+*.tar
+*.o
+*.elf
+*.bin
+*.log
+*.pcap
+
+# QEMU / ランタイム生成物
+qemu.log
+kernel.elf
+shell.elf
+disk.tar
