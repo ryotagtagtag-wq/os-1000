@@ -1,7 +1,6 @@
 # ビルド生成物
 /disk/*
 !/disk/.gitkeep
-/gui/.gitkeep
 build/
 *.map
 *.tar
