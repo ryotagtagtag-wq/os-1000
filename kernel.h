@@ -22,6 +22,11 @@
 #define SSTATUS_SUM  (1 << 18)
 
 #define is_aligned(x, align) (((x) & ((align) - 1)) == 0)
+#define align_up(x, align) (((x) + (align) - 1) & ~((align) - 1))
+#define offsetof(type, member) __builtin_offsetof(type, member)
+
+typedef uint32_t paddr_t;
+typedef uint32_t vaddr_t;
 
 #define USER_BASE 0x1000000
 
@@ -195,7 +200,6 @@ void printf(const char *fmt, ...);
 void putchar(char ch);
 long getchar(void);
 void kernel_entry(void);
-void handle_trap(struct trap_frame *f);
 void map_page(uint32_t *table1, uint32_t vaddr, uint32_t paddr, uint32_t flags);
 uint32_t alloc_pages(uint32_t n);
 void virtio_blk_init(void);
@@ -213,3 +217,6 @@ int proc_count;
 struct process *create_process(const void *image, size_t image_size);
 void switch_context(uint32_t *from, uint32_t *to);
 void yield(void);
+
+void virtio_blk_init(void);
+void read_write_disk(void *buf, unsigned sector, int is_write);
