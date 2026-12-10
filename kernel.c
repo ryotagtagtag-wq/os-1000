@@ -33,8 +33,23 @@ void kernel_main(void) {
     printf("1 + 2 = %d, %x\n", 1 + 2, 0x1234abcd);
 
     WRITE_CSR(stvec, (uint32_t) kernel_entry);
-    __asm__ __volatile__("unimp"); // 無効な命令
-    for (;;);
+
+    uint32_t *page_table = (uint32_t *) alloc_pages(1);
+    for (uint32_t paddr = (uint32_t) __kernel_base;
+         paddr < (uint32_t) __stack_top; paddr += PAGE_SIZE)
+        map_page(page_table, paddr, paddr, PAGE_R | PAGE_W | PAGE_X);
+
+    __asm__ __volatile__(
+        "sfence.vma\n"
+        "csrw satp, %[satp]\n"
+        "sfence.vma\n"
+        :
+        : [satp] "r" (SATP_SV32 | ((uint32_t) page_table / PAGE_SIZE))
+    );
+
+    for (;;) {
+        __asm__ __volatile__("wfi");
+    }
 }
 
 __attribute__((naked))
@@ -116,10 +131,39 @@ void kernel_entry(void) {
 }
 
 void handle_trap(struct trap_frame *f) {
+    (void) f;
     uint32_t scause = READ_CSR(scause);
     uint32_t stval = READ_CSR(stval);
     uint32_t user_pc = READ_CSR(sepc);
     PANIC("unexpected trap scause=%x, stval=%x, sepc=%x\n", scause, stval, user_pc);
+}
+
+static uint32_t free_ram_ptr;
+
+uint32_t alloc_pages(uint32_t n) {
+    if (free_ram_ptr == 0)
+        free_ram_ptr = (uint32_t) __free_ram_end;
+    uint32_t p = free_ram_ptr;
+    free_ram_ptr += n * PAGE_SIZE;
+    return p;
+}
+
+void map_page(uint32_t *table1, uint32_t vaddr, uint32_t paddr, uint32_t flags) {
+    if (!is_aligned(vaddr, PAGE_SIZE))
+        PANIC("unaligned vaddr %x", vaddr);
+
+    if (!is_aligned(paddr, PAGE_SIZE))
+        PANIC("unaligned paddr %x", paddr);
+
+    uint32_t vpn1 = (vaddr >> 22) & 0x3ff;
+    if ((table1[vpn1] & PAGE_V) == 0) {
+        uint32_t pt_paddr = alloc_pages(1);
+        table1[vpn1] = ((pt_paddr / PAGE_SIZE) << 10) | PAGE_V;
+    }
+
+    uint32_t vpn0 = (vaddr >> 12) & 0x3ff;
+    uint32_t *table0 = (uint32_t *) ((table1[vpn1] >> 10) * PAGE_SIZE);
+    table0[vpn0] = ((paddr / PAGE_SIZE) << 10) | flags | PAGE_V;
 }
 
 __attribute__((section(".text.boot")))

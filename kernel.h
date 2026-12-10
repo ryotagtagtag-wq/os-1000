@@ -67,6 +67,8 @@ struct trap_frame {
 #define SSTATUS_SPIE (1 << 5)
 #define SSTATUS_SUM  (1 << 18)
 
+#define is_aligned(x, align) (((x) & ((align) - 1)) == 0)
+
 #define USER_BASE 0x1000000
 
 #define VIRTIO_BLK_PADDR  0x10001000
