@@ -173,6 +173,7 @@ struct file {
 struct process {
     int pid;
     int state;
+    uint32_t ra;
     uint32_t sp;
     uint32_t *page_table;
     uint8_t stack[8192];
@@ -207,4 +208,15 @@ void virtio_blk_init(void);
 void fs_init(void);
 struct file *fs_lookup(const char *filename);
 void handle_syscall(struct trap_frame *f);
+
+#define PROC_MAX 8
+
+struct process *current_proc;
+struct process *idle_proc;
+struct process *proc_table[PROC_MAX];
+int proc_count;
+
+struct process *create_process(uint32_t entry);
+void switch_context(uint32_t *from, uint32_t *to);
+void yield(void);
 void handle_trap(struct trap_frame *f);

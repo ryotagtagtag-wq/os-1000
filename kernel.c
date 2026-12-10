@@ -3,6 +3,9 @@
 
 extern char __bss[], __bss_end[], __stack_top[];
 
+static void proc_a_entry(void);
+static void proc_b_entry(void);
+
 struct sbiret sbi_call(long arg0, long arg1, long arg2, long arg3, long arg4,
                        long arg5, long fid, long eid) {
     register long a0 __asm__("a0") = arg0;
@@ -47,9 +50,19 @@ void kernel_main(void) {
         : [satp] "r" (SATP_SV32 | ((uint32_t) page_table / PAGE_SIZE))
     );
 
-    for (;;) {
-        __asm__ __volatile__("wfi");
-    }
+    idle_proc = create_process(0);
+    idle_proc->pid = 0;
+    idle_proc->state = PROC_EXITED;
+    current_proc = idle_proc;
+
+    create_process((uint32_t) proc_a_entry);
+    create_process((uint32_t) proc_b_entry);
+
+    printf("starting process A\n");
+    printf("starting process B\n");
+
+    yield();
+    PANIC("switched to idle process");
 }
 
 __attribute__((naked))
@@ -164,6 +177,96 @@ void map_page(uint32_t *table1, uint32_t vaddr, uint32_t paddr, uint32_t flags) 
     uint32_t vpn0 = (vaddr >> 12) & 0x3ff;
     uint32_t *table0 = (uint32_t *) ((table1[vpn1] >> 10) * PAGE_SIZE);
     table0[vpn0] = ((paddr / PAGE_SIZE) << 10) | flags | PAGE_V;
+}
+
+static void proc_a_entry(void) {
+    for (;;) {
+        printf("A");
+        yield();
+    }
+}
+
+static void proc_b_entry(void) {
+    for (;;) {
+        printf("B");
+        yield();
+    }
+}
+
+__attribute__((naked))
+__attribute__((naked))
+void switch_context(uint32_t *from, uint32_t *to) {
+    __asm__ __volatile__(
+        "sw ra,  0(a0)\n"
+        "sw sp,  4(a0)\n"
+        "sw s0,  8(a0)\n"
+        "sw s1,  12(a0)\n"
+        "sw s2,  16(a0)\n"
+        "sw s3,  20(a0)\n"
+        "sw s4,  24(a0)\n"
+        "sw s5,  28(a0)\n"
+        "sw s6,  32(a0)\n"
+        "sw s7,  36(a0)\n"
+        "sw s8,  40(a0)\n"
+        "sw s9,  44(a0)\n"
+        "sw s10, 48(a0)\n"
+        "sw s11, 52(a0)\n"
+        "lw ra,  0(a1)\n"
+        "lw sp,  4(a1)\n"
+        "lw s0,  8(a1)\n"
+        "lw s1,  12(a1)\n"
+        "lw s2,  16(a1)\n"
+        "lw s3,  20(a1)\n"
+        "lw s4,  24(a1)\n"
+        "lw s5,  28(a1)\n"
+        "lw s6,  32(a1)\n"
+        "lw s7,  36(a1)\n"
+        "lw s8,  40(a1)\n"
+        "lw s9,  44(a1)\n"
+        "lw s10, 48(a1)\n"
+        "lw s11, 52(a1)\n"
+        "ret\n"
+        :
+        :
+    );
+}
+
+struct process *create_process(uint32_t entry) {
+    static struct process proc_table_storage[PROC_MAX];
+    for (int i = 0; i < PROC_MAX; i++) {
+        if (proc_table[i] == NULL) {
+            struct process *proc = &proc_table_storage[i];
+            proc->pid = proc_count++;
+            proc->state = PROC_RUNNABLE;
+            proc->page_table = (uint32_t *) alloc_pages(1);
+            for (uint32_t paddr = (uint32_t) __kernel_base;
+                 paddr < (uint32_t) __stack_top; paddr += PAGE_SIZE)
+                map_page(proc->page_table, paddr, paddr, PAGE_R | PAGE_W | PAGE_X);
+            proc->ra = entry;
+            proc->sp = (uint32_t) &proc->stack[sizeof(proc->stack) / 4];
+            proc_table[i] = proc;
+            return proc;
+        }
+    }
+    return NULL;
+}
+
+void yield(void) {
+    struct process *next = NULL;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct process *p = proc_table[i];
+        if (p != NULL && p->state == PROC_RUNNABLE && p != current_proc) {
+            next = p;
+            break;
+        }
+    }
+
+    if (next == NULL)
+        return;
+
+    struct process *prev = current_proc;
+    current_proc = next;
+    switch_context(&prev->ra, &next->ra);
 }
 
 __attribute__((section(".text.boot")))

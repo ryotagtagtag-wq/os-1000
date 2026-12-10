@@ -8,6 +8,7 @@ typedef uint32_t size_t;
 typedef int bool;
 #define true 1
 #define false 0
+#define NULL 0
 
 #define va_list  __builtin_va_list
 #define va_start __builtin_va_start
