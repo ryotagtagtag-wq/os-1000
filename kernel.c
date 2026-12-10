@@ -2,6 +2,7 @@
 #include "common.h"
 
 extern char __bss[], __bss_end[], __stack_top[];
+extern char _binary_user_bin_start[], _binary_user_bin_size[];
 
 static void proc_a_entry(void);
 static void proc_b_entry(void);
@@ -50,19 +51,27 @@ void kernel_main(void) {
         : [satp] "r" (SATP_SV32 | ((uint32_t) page_table / PAGE_SIZE))
     );
 
-    idle_proc = create_process(0);
+    idle_proc = create_process(NULL, 0);
     idle_proc->pid = 0;
     idle_proc->state = PROC_EXITED;
     current_proc = idle_proc;
 
-    create_process((uint32_t) proc_a_entry);
-    create_process((uint32_t) proc_b_entry);
+    create_process(_binary_user_bin_start, (size_t) _binary_user_bin_size);
 
-    printf("starting process A\n");
-    printf("starting process B\n");
-
+    printf("starting user process\n");
     yield();
     PANIC("switched to idle process");
+}
+
+__attribute__((naked)) void user_entry(void) {
+    __asm__ __volatile__(
+        "csrw sepc, %[sepc]\n"
+        "csrw sstatus, %[sstatus]\n"
+        "sret\n"
+        :
+        : [sepc] "r" (USER_BASE),
+          [sstatus] "r" (SSTATUS_SPIE | SSTATUS_SUM)
+    );
 }
 
 __attribute__((naked))
@@ -179,21 +188,6 @@ void map_page(uint32_t *table1, uint32_t vaddr, uint32_t paddr, uint32_t flags) 
     table0[vpn0] = ((paddr / PAGE_SIZE) << 10) | flags | PAGE_V;
 }
 
-static void proc_a_entry(void) {
-    for (;;) {
-        printf("A");
-        yield();
-    }
-}
-
-static void proc_b_entry(void) {
-    for (;;) {
-        printf("B");
-        yield();
-    }
-}
-
-__attribute__((naked))
 __attribute__((naked))
 void switch_context(uint32_t *from, uint32_t *to) {
     __asm__ __volatile__(
@@ -211,6 +205,15 @@ void switch_context(uint32_t *from, uint32_t *to) {
         "sw s9,  44(a0)\n"
         "sw s10, 48(a0)\n"
         "sw s11, 52(a0)\n"
+
+        // ページテーブルを切り替える (satp)
+        "lw t0, 16(a1)\n"       // t0 = to->page_table (physical address)
+        "srli t0, t0, 12\n"     // t0 = page table PPN
+        "lui t1, 0x80000\n"     // t1 = SATP_SV32 (1 << 31)
+        "or t0, t0, t1\n"       // t0 = satp value
+        "csrw satp, t0\n"
+        "sfence.vma\n"
+
         "lw ra,  0(a1)\n"
         "lw sp,  4(a1)\n"
         "lw s0,  8(a1)\n"
@@ -231,7 +234,7 @@ void switch_context(uint32_t *from, uint32_t *to) {
     );
 }
 
-struct process *create_process(uint32_t entry) {
+struct process *create_process(const void *image, size_t image_size) {
     static struct process proc_table_storage[PROC_MAX];
     for (int i = 0; i < PROC_MAX; i++) {
         if (proc_table[i] == NULL) {
@@ -242,7 +245,18 @@ struct process *create_process(uint32_t entry) {
             for (uint32_t paddr = (uint32_t) __kernel_base;
                  paddr < (uint32_t) __stack_top; paddr += PAGE_SIZE)
                 map_page(proc->page_table, paddr, paddr, PAGE_R | PAGE_W | PAGE_X);
-            proc->ra = entry;
+
+            // ユーザーイメージをコピーしてユーザーページにマッピングする
+            for (uint32_t off = 0; off < image_size; off += PAGE_SIZE) {
+                uint32_t page = alloc_pages(1);
+                uint32_t remaining = image_size - off;
+                uint32_t copy_size = PAGE_SIZE <= remaining ? PAGE_SIZE : remaining;
+                memcpy((void *) page, image + off, copy_size);
+                map_page(proc->page_table, USER_BASE + off, page,
+                         PAGE_U | PAGE_R | PAGE_W | PAGE_X);
+            }
+
+            proc->ra = (uint32_t) user_entry;
             proc->sp = (uint32_t) &proc->stack[sizeof(proc->stack) / 4];
             proc_table[i] = proc;
             return proc;

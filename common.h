@@ -10,6 +10,12 @@ typedef int bool;
 #define false 0
 #define NULL 0
 
+#define SYS_PUTCHAR 1
+#define SYS_GETCHAR 2
+#define SYS_EXIT    3
+#define SYS_READFILE  4
+#define SYS_WRITEFILE 5
+
 #define va_list  __builtin_va_list
 #define va_start __builtin_va_start
 #define va_end   __builtin_va_end
