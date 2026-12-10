@@ -10,7 +10,7 @@ CFLAGS="-std=c11 -O2 -g3 -Wall -Wextra --target=riscv32-unknown-elf -fuse-ld=lld
 mkdir -p build
 
 # ユーザーアプリケーションをビルド
-$CC $CFLAGS -Wl,-Tuser.ld -o build/user.elf shell.c user.c
+$CC $CFLAGS -Wl,-Tuser.ld -o build/user.elf shell.c user.c common.c
 
 # user.elf -> user.bin -> user.bin.o (カーネルに組み込むためのオブジェクト)
 ( cd build && llvm-objcopy -O binary user.elf user.bin )
