@@ -185,12 +185,20 @@ struct process {
 #define SYS_READFILE  4
 #define SYS_WRITEFILE 5
 
+#define PANIC(fmt, ...)                                                      \
+    do {                                                                     \
+        printf("PANIC: %s:%d: " fmt "\n", __FILE__, __LINE__, ##__VA_ARGS__); \
+        for (;;);                                                            \
+    } while (0)
+
 extern char __kernel_base[];
 extern char __free_ram_end[];
 
 void printf(const char *fmt, ...);
 void putchar(char ch);
 long getchar(void);
+void kernel_entry(void);
+void handle_trap(struct trap_frame *f);
 void map_page(uint32_t *table1, uint32_t vaddr, uint32_t paddr, uint32_t flags);
 uint32_t alloc_pages(uint32_t n);
 void virtio_blk_init(void);
