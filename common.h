@@ -27,3 +27,12 @@ void *memset(void *buf, char c, size_t n);
 void memcpy(void *dest, const void *src, size_t n);
 int strcmp(const char *a, const char *b);
 void strcpy(char *dest, const char *src);
+
+size_t strlen(const char *s);
+int strncmp(const char *a, const char *b, size_t n);
+char *strchr(const char *s, int c);
+char *strpbrk(const char *s, const char *accept);
+char *strtok(char *str, const char *delim);
+int atoi(const char *s);
+char *itoa(int val, char *buf, int base);
+void strcat(char *dest, const char *src);

@@ -1,9 +1,12 @@
-ENTRY(main)
+ENTRY(_start)
 
 SECTIONS {
-    . = 0x1000000;
+    . = 0x80240000;
     __user_base = .;
 
+    .text.start : {
+        KEEP(*(.text.start))
+    }
     .text : {
         *(.text .text.*);
     }

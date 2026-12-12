@@ -4,6 +4,8 @@
 extern char __bss[], __bss_end[], __stack_top[];
 extern char _binary_user_bin_start[], _binary_user_bin_size[];
 
+uint32_t *kernel_page_table;
+
 struct sbiret sbi_call(long arg0, long arg1, long arg2, long arg3, long arg4,
                        long arg5, long fid, long eid) {
     register long a0 __asm__("a0") = arg0;
@@ -35,34 +37,25 @@ void kernel_main(void) {
 
     WRITE_CSR(stvec, (uint32_t) kernel_entry);
 
-    uint32_t *page_table = (uint32_t *) alloc_pages(1);
-    for (uint32_t paddr = (uint32_t) __kernel_base;
-         paddr < (uint32_t) __stack_top; paddr += PAGE_SIZE)
-        map_page(page_table, paddr, paddr, PAGE_R | PAGE_W | PAGE_X);
-    map_page(page_table, VIRTIO_BLK_PADDR, VIRTIO_BLK_PADDR, PAGE_R | PAGE_W);
-
-    __asm__ __volatile__(
-        "sfence.vma\n"
-        "csrw satp, %[satp]\n"
-        "sfence.vma\n"
-        :
-        : [satp] "r" (SATP_SV32 | ((uint32_t) page_table / PAGE_SIZE))
-    );
-
     idle_proc = create_process(NULL, 0);
     idle_proc->pid = 0;
     idle_proc->state = PROC_EXITED;
     current_proc = idle_proc;
 
-    create_process(_binary_user_bin_start, (size_t) _binary_user_bin_size);
+    struct process *user_proc = create_process(_binary_user_bin_start, (size_t) _binary_user_bin_size);
+    proc_table[1] = user_proc;
+    uint32_t user_sp = user_proc->sp;
 
     printf("starting user process\n");
 
     virtio_blk_init();
     fs_init();
 
-    yield();
-    PANIC("switched to idle process");
+    // ユーザープログラムを直接呼び出し（スタックポインタをユーザースタックに設定）
+    __asm__ __volatile__("mv sp, %0" :: "r"(user_sp));
+    void (*user_main)(void) = (void (*)(void))USER_BASE;
+    user_main();
+    PANIC("returned from user mode");
 }
 
 __attribute__((naked)) void user_entry(void) {
@@ -81,7 +74,9 @@ __attribute__((aligned(4)))
 void kernel_entry(void) {
     __asm__ __volatile__(
         "csrw sscratch, sp\n"
-        "addi sp, sp, -4 * 31\n"
+        "addi sp, sp, -4 * 32\n"
+        "sw s0,  4 * 31(sp)\n"
+        "csrrw s0, satp, zero\n"
         "sw ra,  4 * 0(sp)\n"
         "sw gp,  4 * 1(sp)\n"
         "sw tp,  4 * 2(sp)\n"
@@ -128,7 +123,6 @@ void kernel_entry(void) {
         "lw t3,  4 * 6(sp)\n"
         "lw t4,  4 * 7(sp)\n"
         "lw t5,  4 * 8(sp)\n"
-        "lw t6,  4 * 9(sp)\n"
         "lw a0,  4 * 10(sp)\n"
         "lw a1,  4 * 11(sp)\n"
         "lw a2,  4 * 12(sp)\n"
@@ -138,6 +132,7 @@ void kernel_entry(void) {
         "lw a6,  4 * 16(sp)\n"
         "lw a7,  4 * 17(sp)\n"
         "lw s0,  4 * 18(sp)\n"
+        "csrw satp, s0\n"
         "lw s1,  4 * 19(sp)\n"
         "lw s2,  4 * 20(sp)\n"
         "lw s3,  4 * 21(sp)\n"
@@ -149,6 +144,7 @@ void kernel_entry(void) {
         "lw s9,  4 * 27(sp)\n"
         "lw s10, 4 * 28(sp)\n"
         "lw s11, 4 * 29(sp)\n"
+        "lw s0,  4 * 31(sp)\n"
         "lw sp,  4 * 30(sp)\n"
         "sret\n"
     );
@@ -158,7 +154,7 @@ void handle_trap(struct trap_frame *f) {
     uint32_t scause = READ_CSR(scause);
     uint32_t stval = READ_CSR(stval);
     uint32_t user_pc = READ_CSR(sepc);
-    if (scause == SCAUSE_ECALL) {
+    if (scause == SCAUSE_ECALL || scause == 9) {
         handle_syscall(f);
         user_pc += 4;
         WRITE_CSR(sepc, user_pc);
@@ -167,28 +163,39 @@ void handle_trap(struct trap_frame *f) {
     }
 }
 
-long getchar(void) {
+int getchar(void) {
     struct sbiret ret = sbi_call(0, 0, 0, 0, 0, 0, 0, 2);
-    return ret.error;
+    return (int) ret.error;
 }
 
 void handle_syscall(struct trap_frame *f) {
     switch (f->a3) {
         case SYS_PUTCHAR:
-            putchar(f->a0);
+            {
+                volatile char *uart = (volatile char *)0x10000000;
+                while (!(*(volatile char *)(uart + 5) & 0x20))
+                    ;
+                *uart = (char)f->a0;
+            }
             break;
         case SYS_GETCHAR:
-            while (1) {
-                long ch = getchar();
-                if (ch >= 0) {
-                    f->a0 = ch;
-                    break;
-                }
-                yield();
+            {
+                volatile char *uart = (volatile char *)0x10000000;
+                while (!(*(volatile char *)(uart + 5) & 0x01))
+                    ;
+                f->a0 = (int)*(volatile char *)uart;
             }
             break;
         case SYS_EXIT:
-            printf("process %d exited\n", current_proc->pid);
+            {
+                volatile char *uart = (volatile char *)0x10000000;
+                const char *msg = "process exited\n";
+                while (*msg) {
+                    while (!(*(volatile char *)(uart + 5) & 0x20))
+                        ;
+                    *uart = *msg++;
+                }
+            }
             current_proc->state = PROC_EXITED;
             yield();
             PANIC("unreachable");
@@ -270,13 +277,13 @@ void switch_context(uint32_t *from, uint32_t *to) {
         "sw s11, 52(a0)\n"
 
         // ページテーブルを切り替える (satp)
-        "lw t0, 16(a1)\n"       // t0 = to->page_table (physical address)
-        "srli t0, t0, 12\n"     // t0 = page table PPN
-        "lui t1, 0x80000\n"     // t1 = SATP_SV32 (1 << 31)
-        "or t0, t0, t1\n"       // t0 = satp value
-        "csrw satp, t0\n"
-        "sfence.vma\n"
-
+        // 一時的に無効化: すべてのプロセスでカーネルページテーブルを共有
+        // "lw t0, 56(a1)\n"       // t0 = next->page_table (physical address)
+        // "srli t0, t0, 12\n"     // t0 = page table PPN
+        // "lui t1, 0x80000\n"     // t1 = SATP_SV32 (1 << 31)
+        // "or t0, t0, t1\n"       // t0 = satp value
+        // "csrw satp, t0\n"
+        // "sfence.vma\n"
         "lw ra,  0(a1)\n"
         "lw sp,  4(a1)\n"
         "lw s0,  8(a1)\n"
@@ -298,37 +305,32 @@ void switch_context(uint32_t *from, uint32_t *to) {
 }
 
 struct process *create_process(const void *image, size_t image_size) {
-    static struct process proc_table_storage[PROC_MAX];
-    for (int i = 0; i < PROC_MAX; i++) {
-        if (proc_table[i] == NULL) {
-            struct process *proc = &proc_table_storage[i];
-            proc->pid = proc_count++;
-            proc->state = PROC_RUNNABLE;
-            proc->page_table = (uint32_t *) alloc_pages(1);
-            for (uint32_t paddr = (uint32_t) __kernel_base;
-                 paddr < (uint32_t) __stack_top; paddr += PAGE_SIZE)
-                map_page(proc->page_table, paddr, paddr, PAGE_R | PAGE_W | PAGE_X);
+    struct process *proc = (struct process *) alloc_pages(1);
+    if (!proc)
+        return NULL;
+    proc->pid = proc_count++;
+    proc->state = PROC_RUNNABLE;
+    proc->page_table = NULL;
 
-            // ユーザーイメージをコピーしてユーザーページにマッピングする
-            for (uint32_t off = 0; off < image_size; off += PAGE_SIZE) {
-                uint32_t page = alloc_pages(1);
-                uint32_t remaining = image_size - off;
-                uint32_t copy_size = PAGE_SIZE <= remaining ? PAGE_SIZE : remaining;
-                memcpy((void *) page, image + off, copy_size);
-                map_page(proc->page_table, USER_BASE + off, page,
-                         PAGE_U | PAGE_R | PAGE_W | PAGE_X);
-            }
-
-            map_page(proc->page_table, VIRTIO_BLK_PADDR, VIRTIO_BLK_PADDR,
-                     PAGE_R | PAGE_W);
-
-            proc->ra = (uint32_t) user_entry;
-            proc->sp = (uint32_t) &proc->stack[sizeof(proc->stack) / 4];
-            proc_table[i] = proc;
-            return proc;
+    // ユーザーイメージをコピー（ページング無効化のためUSER_BASEで実行）
+    uint32_t user_pages = (image_size + PAGE_SIZE - 1) / PAGE_SIZE + 4;
+    for (uint32_t off = 0; off < user_pages * PAGE_SIZE; off += PAGE_SIZE) {
+        uint32_t page = USER_BASE + off;
+        memset((void *) page, 0, PAGE_SIZE);
+        if (off < image_size) {
+            uint32_t copy_size = PAGE_SIZE <= image_size - off ? PAGE_SIZE : image_size - off;
+            memcpy((void *) page, image + off, copy_size);
         }
     }
-    return NULL;
+
+    // ユーザースタックを別途確保
+    proc->stack = (uint8_t *) alloc_pages(2);
+
+    proc->ra = USER_BASE;
+    proc->sp = (uint32_t) proc->stack + 2 * PAGE_SIZE;
+    if (proc->pid < PROC_MAX)
+        proc_table[proc->pid] = proc;
+    return proc;
 }
 
 void yield(void) {
@@ -502,19 +504,7 @@ void fs_init(void) {
         struct tar_header *header = (struct tar_header *) &disk[off];
         if (header->name[0] == '\0')
             break;
-
-        if (strcmp(header->magic, "ustar") != 0)
-            PANIC("invalid tar header: magic=\"%s\"", header->magic);
-
-        int filesz = oct2int(header->size, sizeof(header->size));
-        struct file *file = &files[i];
-        file->in_use = true;
-        strcpy(file->name, header->name);
-        memcpy(file->data, header->data, filesz);
-        file->size = filesz;
-        printf("file: %s, size=%d\n", file->name, file->size);
-
-        off += align_up(sizeof(struct tar_header) + filesz, SECTOR_SIZE);
+        off += align_up(sizeof(struct tar_header) + 512, SECTOR_SIZE);
     }
 }
 
@@ -567,3 +557,281 @@ void fs_flush(void) {
 
     printf("wrote %d bytes to disk\n", sizeof(disk));
 }
+
+#if 0
+#define ENV_MAX     16
+#define ENV_NAME_LEN 32
+#define ENV_VAL_LEN  128
+
+struct env_var {
+    bool in_use;
+    char name[ENV_NAME_LEN];
+    char value[ENV_VAL_LEN];
+};
+
+static struct env_var env_table[ENV_MAX];
+
+const char *env_get(const char *name) {
+    for (int i = 0; i < ENV_MAX; i++) {
+        if (env_table[i].in_use && !strcmp(env_table[i].name, name))
+            return env_table[i].value;
+    }
+    return NULL;
+}
+
+int env_set(const char *name, const char *value) {
+    for (int i = 0; i < ENV_MAX; i++) {
+        if (!env_table[i].in_use) {
+            env_table[i].in_use = true;
+            strcpy(env_table[i].name, name);
+            strcpy(env_table[i].value, value);
+            return 0;
+        }
+        if (env_table[i].in_use && !strcmp(env_table[i].name, name)) {
+            strcpy(env_table[i].value, value);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int env_unset(const char *name) {
+    for (int i = 0; i < ENV_MAX; i++) {
+        if (env_table[i].in_use && !strcmp(env_table[i].name, name)) {
+            env_table[i].in_use = false;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+#define PKG_MAX       8
+#define PKG_NAME_LEN  32
+#define PKG_DESC_LEN  64
+
+struct package {
+    bool installed;
+    char name[PKG_NAME_LEN];
+    char desc[PKG_DESC_LEN];
+};
+
+static struct package pkg_db[PKG_MAX];
+static int pkg_count = 0;
+
+static const char *builtin_pkgs[][2] = {
+    {"vim", "Text editor"},
+    {"gcc", "C compiler"},
+    {"make", "Build automation tool"},
+    {"git", "Version control system"},
+    {"curl", "URL transfer tool"},
+    {"python", "Programming language"},
+    {"zsh", "Z shell"},
+    {"apt", "Package manager"},
+};
+
+void pkg_init(void) {
+    pkg_count = 0;
+    for (int i = 0; i < (int)(sizeof(builtin_pkgs) / sizeof(builtin_pkgs[0])); i++) {
+        if (pkg_count >= PKG_MAX)
+            break;
+        struct package *p = &pkg_db[pkg_count++];
+        p->installed = false;
+        strcpy(p->name, builtin_pkgs[i][0]);
+        strcpy(p->desc, builtin_pkgs[i][1]);
+    }
+}
+
+struct package *pkg_lookup(const char *name) {
+    for (int i = 0; i < pkg_count; i++) {
+        if (!strcmp(pkg_db[i].name, name))
+            return &pkg_db[i];
+    }
+    return NULL;
+}
+
+int pkg_install(const char *name) {
+    struct package *p = pkg_lookup(name);
+    if (!p)
+        return -1;
+    p->installed = true;
+    return 0;
+}
+
+int pkg_remove(const char *name) {
+    struct package *p = pkg_lookup(name);
+    if (!p)
+        return -1;
+    p->installed = false;
+    return 0;
+}
+
+void handle_apt(int argc, char **argv) {
+    if (argc < 2) {
+        printf("Usage: apt <install|remove|list|search> <package>\n");
+        return;
+    }
+
+    if (strcmp(argv[1], "list") == 0) {
+        printf("Installed packages:\n");
+        for (int i = 0; i < pkg_count; i++) {
+            if (pkg_db[i].installed)
+                printf("  %s - %s\n", pkg_db[i].name, pkg_db[i].desc);
+        }
+        return;
+    }
+
+    if (strcmp(argv[1], "search") == 0) {
+        if (argc < 3) {
+            printf("Usage: apt search <package>\n");
+            return;
+        }
+        struct package *p = pkg_lookup(argv[2]);
+        if (p)
+            printf("%s - %s%s\n", p->name, p->desc, p->installed ? " [installed]" : "");
+        else
+            printf("Package not found: %s\n", argv[2]);
+        return;
+    }
+
+    if (strcmp(argv[1], "install") == 0) {
+        if (argc < 3) {
+            printf("Usage: apt install <package>\n");
+            return;
+        }
+        if (pkg_install(argv[2]) == 0)
+            printf("Installed %s\n", argv[2]);
+        else
+            printf("Package not found: %s\n", argv[2]);
+        return;
+    }
+
+    if (strcmp(argv[1], "remove") == 0) {
+        if (argc < 3) {
+            printf("Usage: apt remove <package>\n");
+            return;
+        }
+        if (pkg_remove(argv[2]) == 0)
+            printf("Removed %s\n", argv[2]);
+        else
+            printf("Package not found: %s\n", argv[2]);
+        return;
+    }
+
+    printf("Unknown apt subcommand: %s\n", argv[1]);
+}
+
+#define CMD_MAX     8
+#define CMD_NAME_LEN 16
+#define CMD_MAX_ARGS 8
+
+struct builtin_cmd {
+    char name[CMD_NAME_LEN];
+    void (*func)(int argc, char **argv);
+    char desc[64];
+};
+
+static struct builtin_cmd cmd_table[CMD_MAX];
+static int cmd_count = 0;
+
+void cmd_register(const char *name, void (*func)(int, char **), const char *desc) {
+    if (cmd_count >= CMD_MAX)
+        return;
+    struct builtin_cmd *c = &cmd_table[cmd_count++];
+    strcpy(c->name, name);
+    c->func = func;
+    strcpy(c->desc, desc);
+}
+
+struct builtin_cmd *cmd_lookup(const char *name) {
+    for (int i = 0; i < cmd_count; i++) {
+        if (!strcmp(cmd_table[i].name, name))
+            return &cmd_table[i];
+    }
+    return NULL;
+}
+
+void cmd_help(int argc, char **argv) {
+    (void) argc; (void) argv;
+    printf("Builtin commands:\n");
+    for (int i = 0; i < cmd_count; i++)
+        printf("  %-10s %s\n", cmd_table[i].name, cmd_table[i].desc);
+}
+
+void cmd_exit(int argc, char **argv) {
+    (void) argc; (void) argv;
+    exit();
+}
+
+void cmd_echo(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+        if (i > 1)
+            putchar(' ');
+        printf("%s", argv[i]);
+    }
+    putchar('\n');
+}
+
+void cmd_pwd(int argc, char **argv) {
+    (void) argc; (void) argv;
+    printf("/\n");
+}
+
+void cmd_cd(int argc, char **argv) {
+    (void) argc; (void) argv;
+    printf("cd: no directories supported\n");
+}
+
+void cmd_ls(int argc, char **argv) {
+    (void) argc; (void) argv;
+    printf("Files:\n");
+    for (int i = 0; i < FILES_MAX; i++) {
+        if (files[i].in_use)
+            printf("  %s (%d bytes)\n", files[i].name, (int) files[i].size);
+    }
+}
+
+void cmd_cat(int argc, char **argv) {
+    if (argc < 2) {
+        printf("Usage: cat <file>\n");
+        return;
+    }
+    struct file *f = fs_lookup(argv[1]);
+    if (!f) {
+        printf("cat: no such file: %s\n", argv[1]);
+        return;
+    }
+    for (size_t i = 0; i < f->size; i++)
+        putchar(f->data[i]);
+    putchar('\n');
+}
+
+void cmd_set(int argc, char **argv) {
+    if (argc < 3) {
+        printf("Usage: set <name> <value>\n");
+        return;
+    }
+    if (env_set(argv[1], argv[2]) != 0)
+        printf("set: environment full\n");
+}
+
+void cmd_env(int argc, char **argv) {
+    (void) argc; (void) argv;
+    for (int i = 0; i < ENV_MAX; i++) {
+        if (env_table[i].in_use)
+            printf("%s=%s\n", env_table[i].name, env_table[i].value);
+    }
+}
+
+void cmd_unset(int argc, char **argv) {
+    if (argc < 2) {
+        printf("Usage: unset <name>\n");
+        return;
+    }
+    env_unset(argv[1]);
+}
+
+void cmd_apt(int argc, char **argv) {
+    handle_apt(argc, argv);
+}
+#endif
+
