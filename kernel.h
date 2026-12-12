@@ -20,6 +20,7 @@
 
 #define SSTATUS_SPIE (1 << 5)
 #define SSTATUS_SUM  (1 << 18)
+#define SSTATUS_SPP  (1 << 8)
 
 #define is_aligned(x, align) (((x) & ((align) - 1)) == 0)
 #define align_up(x, align) (((x) + (align) - 1) & ~((align) - 1))
@@ -28,7 +29,7 @@
 typedef uint32_t paddr_t;
 typedef uint32_t vaddr_t;
 
-#define USER_BASE 0x1000000
+#define USER_BASE 0x80240000
 
 #define VIRTIO_BLK_PADDR  0x10001000
 
@@ -186,8 +187,20 @@ struct process {
     int state;
     uint32_t ra;
     uint32_t sp;
+    uint32_t s0;
+    uint32_t s1;
+    uint32_t s2;
+    uint32_t s3;
+    uint32_t s4;
+    uint32_t s5;
+    uint32_t s6;
+    uint32_t s7;
+    uint32_t s8;
+    uint32_t s9;
+    uint32_t s10;
+    uint32_t s11;
     uint32_t *page_table;
-    uint8_t stack[8192];
+    uint8_t *stack;
 };
 
 #define PROC_RUNNABLE 1
@@ -198,7 +211,7 @@ extern char __free_ram_end[];
 
 void printf(const char *fmt, ...);
 void putchar(char ch);
-long getchar(void);
+int getchar(void);
 void kernel_entry(void);
 void map_page(uint32_t *table1, uint32_t vaddr, uint32_t paddr, uint32_t flags);
 uint32_t alloc_pages(uint32_t n);
@@ -224,3 +237,60 @@ void read_write_disk(void *buf, unsigned sector, int is_write);
 void fs_init(void);
 struct file *fs_lookup(const char *filename);
 void fs_flush(void);
+
+#if 0
+#define ENV_MAX     16
+#define ENV_NAME_LEN 32
+#define ENV_VAL_LEN  128
+
+struct env_var {
+    bool in_use;
+    char name[ENV_NAME_LEN];
+    char value[ENV_VAL_LEN];
+};
+
+const char *env_get(const char *name);
+int env_set(const char *name, const char *value);
+int env_unset(const char *name);
+
+#define PKG_MAX       8
+#define PKG_NAME_LEN  32
+#define PKG_DESC_LEN  64
+
+struct package {
+    bool installed;
+    char name[PKG_NAME_LEN];
+    char desc[PKG_DESC_LEN];
+};
+
+void pkg_init(void);
+struct package *pkg_lookup(const char *name);
+int pkg_install(const char *name);
+int pkg_remove(const char *name);
+
+#define CMD_MAX     8
+#define CMD_NAME_LEN 16
+#define CMD_MAX_ARGS 8
+
+struct builtin_cmd {
+    char name[CMD_NAME_LEN];
+    void (*func)(int argc, char **argv);
+    char desc[64];
+};
+
+void cmd_register(const char *name, void (*func)(int, char **), const char *desc);
+struct builtin_cmd *cmd_lookup(const char *name);
+
+void cmd_help(int argc, char **argv);
+void cmd_exit(int argc, char **argv);
+void cmd_echo(int argc, char **argv);
+void cmd_pwd(int argc, char **argv);
+void cmd_cd(int argc, char **argv);
+void cmd_ls(int argc, char **argv);
+void cmd_cat(int argc, char **argv);
+void cmd_set(int argc, char **argv);
+void cmd_env(int argc, char **argv);
+void cmd_unset(int argc, char **argv);
+void cmd_apt(int argc, char **argv);
+#endif
+

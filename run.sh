@@ -27,6 +27,7 @@ $CC $CFLAGS -Wl,-Tkernel.ld -Wl,-Map=build/kernel.map -o build/kernel.elf \
 
 # QEMUを起動
 $QEMU -machine virt -bios default -nographic -serial mon:stdio --no-reboot \
+    -d int -D build/qemu.log \
     -drive id=drive0,file=build/disk.tar,format=raw,if=none \
     -device virtio-blk-device,drive=drive0,bus=virtio-mmio-bus.0 \
     -kernel build/kernel.elf

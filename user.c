@@ -1,6 +1,15 @@
 #include "user.h"
 #include "common.h"
 
+__attribute__((section(".text.start"), naked)) void _start(void) {
+    __asm__ __volatile__(
+        "call main\n"
+        :
+        :
+        :
+    );
+}
+
 int syscall(int sysno, int arg0, int arg1, int arg2) {
     register int a0 __asm__("a0") = arg0;
     register int a1 __asm__("a1") = arg1;
@@ -26,4 +35,12 @@ int getchar(void) {
 __attribute__((noreturn)) void exit(void) {
     syscall(SYS_EXIT, 0, 0, 0);
     for (;;);
+}
+
+int readfile(const char *filename, char *buf, int len) {
+    return syscall(SYS_READFILE, (int) filename, (int) buf, len);
+}
+
+int writefile(const char *filename, const char *buf, int len) {
+    return syscall(SYS_WRITEFILE, (int) filename, (int) buf, len);
 }
