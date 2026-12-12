@@ -451,7 +451,7 @@ void main(void) {
 
         int i = 0;
         while (1) {
-            char ch = getchar();
+            int ch = getchar();
             if (ch < 0)
                 continue;
             if (ch == '\r' || ch == '\n') {
